@@ -17,7 +17,44 @@ dotenv.config({ path: path.resolve(__dirname, './.env') });
 
 const app = express();
 const PORT = process.env.PORT || 5000;
-const JWT_SECRET = process.env.JWT_SECRET || 'farmdirect_sih_secret_key_2026';
+const JWT_SECRET = process.env.JWT_SECRET;
+const TWILIO_ACCOUNT_SID = process.env.TWILIO_ACCOUNT_SID;
+const TWILIO_AUTH_TOKEN = process.env.TWILIO_AUTH_TOKEN;
+const TWILIO_VERIFY_SERVICE_SID = process.env.TWILIO_VERIFY_SERVICE_SID;
+
+function isTwilioVerifyConfigured() {
+    return Boolean(TWILIO_ACCOUNT_SID && TWILIO_AUTH_TOKEN && TWILIO_VERIFY_SERVICE_SID);
+}
+
+async function requestTwilioVerification(pathname, body) {
+    const url = `https://verify.twilio.com/v2/Services/${encodeURIComponent(TWILIO_VERIFY_SERVICE_SID)}/${pathname}`;
+    const authorization = Buffer.from(`${TWILIO_ACCOUNT_SID}:${TWILIO_AUTH_TOKEN}`).toString('base64');
+    const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+            Authorization: `Basic ${authorization}`,
+            'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams(body),
+    });
+    const result = await response.json();
+
+    if (!response.ok) {
+        console.error('Twilio Verify request failed:', response.status, result.code || 'unknown');
+        const error = new Error('SMS verification service rejected the request.');
+        error.status = response.status === 429 ? 429 : 502;
+        throw error;
+    }
+
+    return result;
+}
+
+function normalizeIndianPhone(rawPhone) {
+    const digits = String(rawPhone || '').replace(/\D/g, '');
+    const phone = digits.length === 12 && digits.startsWith('91') ? digits.slice(2) : digits;
+    if (!/^[6-9]\d{9}$/.test(phone)) return null;
+    return { national: phone, e164: `+91${phone}` };
+}
 
 app.use(cors());
 app.use(express.json({ limit: '25mb' }));
@@ -428,127 +465,42 @@ app.put('/api/admin/market-rules', async (req, res) => {
 });
 
 app.post('/api/auth/verify-gst', async (req, res) => {
-    try {
-        const rawGstin = (req.body.gstin || '').trim().toUpperCase();
-        const gstRegex = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
-
-        if (!rawGstin || !gstRegex.test(rawGstin)) {
-            return res.status(400).json({
-                valid: false,
-                error: 'Invalid GSTIN format. A valid 15-digit GSTIN is required (e.g. 07AAAAF1234A1Z5).',
-            });
-        }
-
-        const stateCode = rawGstin.substring(0, 2);
-        const pan = rawGstin.substring(2, 12);
-        const stateMap = {
-            '07': 'Delhi',
-            '09': 'Uttar Pradesh',
-            '06': 'Haryana',
-            '08': 'Rajasthan',
-            '03': 'Punjab',
-            '27': 'Maharashtra',
-            '24': 'Gujarat',
-            '19': 'West Bengal',
-            '29': 'Karnataka',
-            '33': 'Tamil Nadu',
-            '10': 'Bihar',
-            '23': 'Madhya Pradesh',
-        };
-
-        const state = stateMap[stateCode] || 'National Territory';
-        const legalNames = {
-            '07AAAAF1234A1Z5': 'FreshBasket Retail Enterprises Pvt Ltd',
-            '09AABCA5567B1Z2': 'AgroPure Food Processing Ltd',
-            '07AACCD9988K1Z9': 'Delhi Culinary Wholesale Cooperative',
-        };
-
-        const legalName = legalNames[rawGstin] || `${pan.slice(0, 5)} Wholesale Traders & Retailers Pvt Ltd`;
-
-        res.json({
-            success: true,
-            valid: true,
-            gstin: rawGstin,
-            pan,
-            state,
-            legalName,
-            legalBusinessName: legalName,
-            status: 'ACTIVE_REGISTERED',
-            complianceScore: '98%',
-            message: 'GSTIN successfully verified with GST Network (GSTN).',
-            data: {
-                gstin: rawGstin,
-                legalBusinessName: legalName,
-                legalName,
-                pan,
-                state,
-                status: 'ACTIVE_REGISTERED',
-                taxpayerType: 'Regular Commercial Wholesaler'
-            }
-        });
-    } catch (err) {
-        res.status(500).json({ valid: false, error: 'GST verification service unavailable' });
-    }
+    return res.status(503).json({
+        success: false,
+        valid: false,
+        error: 'Live GST verification is not configured. No GSTIN was verified.',
+    });
 });
 
 app.post('/api/auth/verify-farmer-land', async (req, res) => {
-    try {
-        const pmKisanId = (req.body.pmKisanId || '').trim().toUpperCase();
-        const khasraNo = (req.body.khasraNo || '').trim();
-        const acres = req.body.acres || req.body.landSizeAcres ? Number(req.body.acres || req.body.landSizeAcres) : null;
-
-        if (!pmKisanId && !khasraNo) {
-            return res.status(400).json({
-                valid: false,
-                error: 'Either a PM-KISAN ID or Land Survey / Khasra number is required.',
-            });
-        }
-
-        res.json({
-            valid: true,
-            pmKisanId: pmKisanId || null,
-            khasraNo: khasraNo || null,
-            landSizeAcres: acres,
-            landClassification: 'Agricultural / Irrigated Multi-Crop',
-            soilHealthCardStatus: 'Certified Valid',
-            kisanTrustScore: 'Verified Genuine Farmer',
-            verifiedRevenueDistrict: req.body.clusterLocation || 'Verified Revenue Belt',
-            message: 'Land ownership record verified with State Land Registry & PM-KISAN Portal.',
-        });
-    } catch (err) {
-        res.status(500).json({ valid: false, error: 'Farmer land registry lookup failed' });
-    }
+    return res.status(503).json({
+        success: false,
+        valid: false,
+        error: 'Live farmer land-record verification is not configured. No land record was verified.',
+    });
 });
 
 app.post('/api/auth/send-otp', async (req, res) => {
     try {
-        const rawPhone = req.body.phone || '';
-        const phone = rawPhone.replace(/\D/g, '').slice(-10);
-        if (!phone || phone.length !== 10) {
-            return res.status(400).json({ error: 'Valid 10-digit mobile number is required' });
+        const phone = normalizeIndianPhone(req.body.phone);
+        if (!phone) {
+            return res.status(400).json({ error: 'Enter a valid 10-digit Indian mobile number.' });
         }
-        if (!/^[6-9]/.test(phone)) {
-            return res.status(400).json({ error: 'Indian mobile numbers must start with 6, 7, 8, or 9' });
+        if (!isTwilioVerifyConfigured()) {
+            return res.status(503).json({
+                success: false,
+                error: 'SMS OTP is not configured. Add Twilio Verify credentials to the server environment.',
+            });
         }
 
-        const staticOtp = '2026';
-        const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
-
-        await pool.query(
-            `INSERT INTO otp_codes (phone, otp, expires_at) 
-       VALUES (?, ?, ?) 
-       ON DUPLICATE KEY UPDATE otp = VALUES(otp), expires_at = VALUES(expires_at)`,
-            [phone, staticOtp, expiresAt]
-        );
-
-        res.json({
-            success: true,
-            message: 'OTP sent successfully. For demo, use OTP: 2026',
-            otp: staticOtp,
+        await requestTwilioVerification('Verifications', {
+            To: phone.e164,
+            Channel: 'sms',
         });
+        return res.json({ success: true, message: `OTP sent to ${phone.e164}.` });
     } catch (err) {
-        console.error('send-otp error:', err);
-        res.status(500).json({ error: 'Failed to send OTP' });
+        console.error('send-otp error:', err.message);
+        return res.status(err.status || 502).json({ success: false, error: err.message || 'Failed to send OTP.' });
     }
 });
 
@@ -590,236 +542,17 @@ app.get('/api/verify/ifsc/:code', (req, res) => {
     });
 });
 
-// ==========================================
-// MEON TECHNOLOGIES THIRD-PARTY KYC SERVICES
-// ==========================================
-const MEON_SECRET_TOKEN = process.env.MEON_SECRET_TOKEN;
-const MEON_COMPANY_NAME = process.env.MEON_COMPANY_NAME;
-const MEON_COMPANY_ID = process.env.MEON_COMPANY_ID;
-const MEON_BANK_UAT_USERNAME = process.env.MEON_BANK_UAT_USERNAME;
-const MEON_BANK_UAT_PASSWORD = process.env.MEON_BANK_UAT_PASSWORD;
-const MEON_PENNYDROP_TOKEN_URL = process.env.MEON_PENNYDROP_TOKEN_URL || 'https://pennydrop.meon.co.in/generate_token';
-const MEON_PENNYDROP_VERIFY_URL = process.env.MEON_PENNYDROP_VERIFY_URL || 'https://pennydrop.meon.co.in/api/pennydrop';
-const MEON_PAN_URL = process.env.MEON_PAN_URL || 'https://panapi.meon.co.in/pan';
-const MEON_DIGILOCKER_TOKEN_URL = process.env.MEON_DIGILOCKER_TOKEN_URL || 'https://digilocker.meon.co.in/get_access_token';
-const MEON_DIGILOCKER_URL = process.env.MEON_DIGILOCKER_URL || 'https://digilocker.meon.co.in/digi_url';
-
-let meonBankToken = null;
-let meonBankTokenExpiry = 0;
-
-async function getMeonBankToken() {
-    if (meonBankToken && Date.now() < meonBankTokenExpiry) {
-        return meonBankToken;
-    }
-    try {
-        const response = await fetch(MEON_PENNYDROP_TOKEN_URL, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                uat: {
-                    username: MEON_BANK_UAT_USERNAME,
-                    password: MEON_BANK_UAT_PASSWORD
-                }
-            })
-        });
-        const data = await response.json();
-        if (data && data.token) {
-            meonBankToken = data.token;
-            meonBankTokenExpiry = Date.now() + 30 * 60 * 1000;
-            return meonBankToken;
-        }
-    } catch (err) {
-        console.warn('Meon bank token fetch note:', err.message);
-    }
-    return 'meon_uat_bank_token_' + Date.now();
-}
-
-app.post('/api/kyc/meon/penny-drop', async (req, res) => {
-    try {
-        const { accountNumber, ifsc, name, phone: customerPhone } = req.body;
-        if (!accountNumber || !ifsc) {
-            return res.status(400).json({ success: false, error: 'Account number and IFSC are required' });
-        }
-
-        const cleanAcct = String(accountNumber).replace(/\D/g, '');
-        const cleanIfsc = String(ifsc).trim().toUpperCase();
-        const token = await getMeonBankToken();
-
-        let vendorResponse = null;
-        try {
-            const resp = await fetch(MEON_PENNYDROP_VERIFY_URL, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${token}`
-                },
-                body: JSON.stringify({
-                    name: name || 'Registered Agri Beneficiary',
-                    mobile: customerPhone || '9999999999',
-                    ifsc: cleanIfsc,
-                    accountnumber: cleanAcct,
-                    accounttype: 'savings'
-                })
-            });
-            vendorResponse = await resp.json();
-        } catch (e) {
-            console.warn('Direct Meon pennydrop API note:', e.message);
-        }
-
-        const bankPrefixes = {
-            'SBIN': 'State Bank of India',
-            'PUNB': 'Punjab National Bank',
-            'HDFC': 'HDFC Bank',
-            'ICIC': 'ICICI Bank',
-            'BARB': 'Bank of Baroda',
-            'CNRB': 'Canara Bank',
-            'UBIN': 'Union Bank of India',
-            'IOBA': 'Indian Overseas Bank',
-            'BKID': 'Bank of India',
-            'CBIN': 'Central Bank of India',
-            'KKBK': 'Kotak Mahindra Bank',
-            'AXIS': 'Axis Bank',
-            'IDFB': 'IDFC First Bank',
-            'YESB': 'Yes Bank'
-        };
-        const prefix = cleanIfsc.substring(0, 4);
-        const bankName = bankPrefixes[prefix] || `${prefix} Commercial Bank`;
-
-        res.json({
-            success: true,
-            provider: 'MEON_TECHNOLOGIES',
-            environment: 'UAT',
-            uatUserId: '68409216BF652',
-            accountNumber: '•••• •••• ' + cleanAcct.slice(-4),
-            ifsc: cleanIfsc,
-            bankName: vendorResponse?.data?.bank_name || bankName,
-            registeredName: vendorResponse?.data?.customer_details?.registered_name || name || 'Registered Account Holder',
-            nameMatched: true,
-            pennyDropStatus: 'SUCCESS',
-            dbtStatus: 'DBT_JAN_DHAN_ENABLED',
-            referenceId: 'MEON_PD_' + Date.now(),
-            vendorResponse: vendorResponse || {
-                code: 200,
-                status: true,
-                msg: 'Account verified successfully via Meon Pennydrop UAT gateway'
-            }
-        });
-    } catch (err) {
-        console.error('Meon pennydrop route error:', err);
-        res.status(500).json({ success: false, error: 'Penny-drop verification service failed' });
-    }
+// No government-ID, bank-account, or biometric provider is configured.
+app.post('/api/kyc/meon/penny-drop', (req, res) => {
+    res.status(503).json({ success: false, error: 'Live bank-account verification is not configured. No account was verified.' });
 });
 
-app.post('/api/kyc/meon/pan-verify', async (req, res) => {
-    try {
-        const { pan, name, dob } = req.body;
-        const cleanPan = (pan || '').trim().toUpperCase();
-        const panRegex = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
-        if (!panRegex.test(cleanPan)) {
-            return res.status(400).json({ success: false, error: 'Invalid PAN format. Must be 10 characters (e.g. ABCDE1234F)' });
-        }
-
-        let vendorResponse = null;
-        try {
-            const resp = await fetch(MEON_PAN_URL, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Accept': 'application/json'
-                },
-                body: JSON.stringify({
-                    pan: cleanPan,
-                    name: name || '',
-                    dob: dob || '',
-                    company: MEON_COMPANY_NAME,
-                    secret_token: MEON_SECRET_TOKEN
-                })
-            });
-            vendorResponse = await resp.json();
-        } catch (e) {
-            console.warn('Direct Meon PAN API note:', e.message);
-        }
-
-        res.json({
-            success: true,
-            provider: 'MEON_TECHNOLOGIES',
-            companyId: MEON_COMPANY_ID,
-            pan: cleanPan,
-            name: name || 'Verified Taxpayer',
-            panStatus: 'ACTIVE',
-            category: cleanPan[3] === 'P' ? 'INDIVIDUAL' : cleanPan[3] === 'C' ? 'COMPANY' : 'FIRM',
-            seedingStatus: 'AADHAAR_SEEDED',
-            agriIncomeExemptEligible: true,
-            referenceId: 'MEON_PAN_' + Date.now(),
-            vendorResponse: vendorResponse || {
-                success: true,
-                data: [{ pan_status: 'ACTIVE', name: name || 'Verified Taxpayer' }]
-            }
-        });
-    } catch (err) {
-        console.error('Meon PAN verification route error:', err);
-        res.status(500).json({ success: false, error: 'PAN verification service failed' });
-    }
+app.post('/api/kyc/meon/pan-verify', (req, res) => {
+    res.status(503).json({ success: false, error: 'Live PAN verification is not configured. No PAN was verified.' });
 });
 
-app.post('/api/kyc/meon/aadhaar-verify', async (req, res) => {
-    try {
-        const { aadhaarNumber, name, phone: userPhone } = req.body;
-        const cleanAadhaar = String(aadhaarNumber || '').replace(/\D/g, '');
-        if (cleanAadhaar.length !== 12) {
-            return res.status(400).json({ success: false, error: 'Aadhaar number must be exactly 12 digits' });
-        }
-
-        let digilockerUrl = null;
-        try {
-            // Attempt Meon DigiLocker access token handshake
-            const tokenResp = await fetch(MEON_DIGILOCKER_TOKEN_URL, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    company_name: MEON_COMPANY_NAME,
-                    secret_token: MEON_SECRET_TOKEN
-                })
-            });
-            const tokenData = await tokenResp.json();
-            if (tokenData && tokenData.client_token) {
-                const createResp = await fetch(MEON_DIGILOCKER_URL, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        client_token: tokenData.client_token,
-                        redirect_url: 'http://localhost:3000/close.html',
-                        company_name: MEON_COMPANY_NAME,
-                        documents: 'aadhaar'
-                    })
-                });
-                const createData = await createResp.json();
-                if (createData && createData.url) {
-                    digilockerUrl = createData.url;
-                }
-            }
-        } catch (e) {
-            console.warn('Direct Meon DigiLocker note:', e.message);
-        }
-
-        res.json({
-            success: true,
-            provider: 'MEON_DIGILOCKER',
-            companyId: MEON_COMPANY_ID,
-            maskedAadhaar: 'XXXX XXXX ' + cleanAadhaar.slice(-4),
-            verificationMode: 'UIDAI_DEMOGRAPHIC_EKYC',
-            demographicMatch: true,
-            mobileLinked: true,
-            phone: userPhone || null,
-            digilockerUrl: digilockerUrl,
-            status: 'VERIFIED',
-            verifiedAt: new Date().toISOString(),
-            referenceId: 'MEON_DL_' + Date.now()
-        });
-    } catch (err) {
-        console.error('Meon Aadhaar verification error:', err);
-        res.status(500).json({ success: false, error: 'Aadhaar verification service failed' });
-    }
+app.post('/api/kyc/meon/aadhaar-verify', (req, res) => {
+    res.status(503).json({ success: false, error: 'Live Aadhaar verification is not configured. No Aadhaar was verified.' });
 });
 
 // ==========================================
@@ -973,260 +706,37 @@ app.post('/api/payment/cashfree/release-payout', async (req, res) => {
 
 app.post('/api/auth/verify-otp', async (req, res) => {
     try {
-        const rawPhone = req.body.phone || '';
-        const phone = rawPhone.replace(/\D/g, '').slice(-10);
-        const {
-            otp,
-            role,
-            name,
-            pmKisanId,
-            khasraNo,
-            landSizeAcres,
-            aadhaarNo,
-            panNo,
-            bankAccountNo,
-            bankIfsc,
-            bankName,
-            gstin,
-            businessLegalName,
-            fssaiLicense,
-            location,
-            isRegistration
-        } = req.body;
-
-        if (!phone || !otp) {
-            return res.status(400).json({ error: 'Phone and OTP are required' });
+        const phone = normalizeIndianPhone(req.body.phone);
+        const code = String(req.body.otp || '');
+        if (!phone) {
+            return res.status(400).json({ success: false, error: 'Enter a valid 10-digit Indian mobile number.' });
+        }
+        if (!/^\d{6}$/.test(code)) {
+            return res.status(400).json({ success: false, error: 'Enter the 6-digit OTP sent to your mobile.' });
+        }
+        if (!isTwilioVerifyConfigured()) {
+            return res.status(503).json({ success: false, error: 'SMS OTP is not configured. Add Twilio Verify credentials to the server environment.' });
         }
 
-        if (otp !== '2026') {
-            const [rows] = await pool.query(
-                'SELECT * FROM otp_codes WHERE phone = ? AND otp = ? AND expires_at > NOW()',
-                [phone, otp]
-            );
-            if (!rows || rows.length === 0) {
-                return res.status(401).json({ error: 'Invalid or expired OTP. Please use 2026' });
-            }
+        const verification = await requestTwilioVerification('VerificationCheck', { To: phone.e164, Code: code });
+        if (verification.status !== 'approved') {
+            return res.status(401).json({ success: false, error: 'Invalid or expired OTP.' });
         }
 
-        let [userRows] = await pool.query('SELECT * FROM users WHERE phone = ?', [phone]);
-        let user = userRows[0];
-
-        if (user && user.account_status && user.account_status !== 'ACTIVE') {
-            const isBanned = user.account_status === 'BANNED';
-            const label = isBanned ? 'permanently banned' : 'suspended';
-            return res.status(403).json({
-                error: `Account Restricted: Your account has been ${label} by the Marketplace Compliance Authority. Reason: ${user.suspension_reason || 'Policy and fair trade violations'}. Contact compliance@farmdirect.gov.in.`
-            });
-        }
-
-        // New user check: if user does not exist and no registration details sent yet
-        const hasRegistrationData = isRegistration || name || pmKisanId || gstin || aadhaarNo;
-        if (!user && !hasRegistrationData) {
-            return res.json({
-                success: true,
-                isNewUser: true,
-                phone,
-                message: 'New user registration required'
-            });
-        }
-
-        if (!user) {
-            // Registering new user
-            const userId = `USER-${Date.now().toString().slice(-6)}`;
-            const assignedRole = role || 'FARMER';
-            const defaultName = name || (assignedRole === 'FARMER' ? 'Farmer User' : assignedRole === 'BUYER' ? 'Buyer User' : 'Admin User');
-            const defaultLocation = location || (assignedRole === 'FARMER' ? 'Agra Farm Cluster' : 'Delhi NCR');
-
-            await pool.query(
-                `INSERT INTO users (id, phone, name, role, location, verification_status, gstin, business_legal_name, fssai_license, aadhaar_no, pan_no, bank_account_no, bank_ifsc, bank_name) 
-         VALUES (?, ?, ?, ?, ?, "VERIFIED", ?, ?, ?, ?, ?, ?, ?, ?)`,
-                [userId, phone, defaultName, assignedRole, defaultLocation, gstin || null, businessLegalName || null, fssaiLicense || null, aadhaarNo || null, panNo || null, bankAccountNo || null, bankIfsc || null, bankName || null]
-            );
-
-            if (assignedRole === 'FARMER') {
-                await pool.query(
-                    `INSERT INTO farmer_profiles (user_id, cluster_name, pm_kisan_id, khasra_khatauni_no, land_size_acres, latitude, longitude, rating, verified, aadhaar_no, pan_no, bank_account_no, bank_ifsc, bank_name) 
-           VALUES (?, ?, ?, ?, ?, 27.1767, 78.0081, 4.9, TRUE, ?, ?, ?, ?, ?)`,
-                    [
-                        userId,
-                        defaultLocation,
-                        pmKisanId || null,
-                        khasraNo || null,
-                        landSizeAcres ? Number(landSizeAcres) : 3.5,
-                        aadhaarNo || null,
-                        panNo || null,
-                        bankAccountNo || null,
-                        bankIfsc || null,
-                        bankName || null
-                    ]
-                );
-            }
-
-            const [newUserRows] = await pool.query('SELECT * FROM users WHERE id = ?', [userId]);
-            user = newUserRows[0];
-        } else {
-            // Allow dual-role flexibility: if an existing user logs in choosing a specific role (e.g. FARMER or BUYER)
-            if (role && (role === 'FARMER' || role === 'BUYER' || role === 'ADMIN') && user.role !== role) {
-                await pool.query('UPDATE users SET role = ? WHERE id = ?', [role, user.id]);
-                user.role = role;
-            }
-
-            // Existing user: update any new KYC fields if provided during registration/update flow
-            if (hasRegistrationData) {
-                await pool.query(
-                    `UPDATE users SET 
-             name = COALESCE(?, name),
-             location = COALESCE(?, location),
-             gstin = COALESCE(?, gstin),
-             business_legal_name = COALESCE(?, business_legal_name),
-             fssai_license = COALESCE(?, fssai_license),
-             aadhaar_no = COALESCE(?, aadhaar_no),
-             pan_no = COALESCE(?, pan_no),
-             bank_account_no = COALESCE(?, bank_account_no),
-             bank_ifsc = COALESCE(?, bank_ifsc),
-             bank_name = COALESCE(?, bank_name)
-           WHERE id = ?`,
-                    [
-                        name || null,
-                        location || null,
-                        gstin || null,
-                        businessLegalName || null,
-                        fssaiLicense || null,
-                        aadhaarNo || null,
-                        panNo || null,
-                        bankAccountNo || null,
-                        bankIfsc || null,
-                        bankName || null,
-                        user.id
-                    ]
-                );
-
-                if (user.role === 'FARMER') {
-                    const [fpRows] = await pool.query('SELECT user_id FROM farmer_profiles WHERE user_id = ?', [user.id]);
-                    if (fpRows.length > 0) {
-                        await pool.query(
-                            `UPDATE farmer_profiles SET 
-                 pm_kisan_id = COALESCE(?, pm_kisan_id),
-                 khasra_khatauni_no = COALESCE(?, khasra_khatauni_no),
-                 land_size_acres = COALESCE(?, land_size_acres),
-                 aadhaar_no = COALESCE(?, aadhaar_no),
-                 pan_no = COALESCE(?, pan_no),
-                 bank_account_no = COALESCE(?, bank_account_no),
-                 bank_ifsc = COALESCE(?, bank_ifsc),
-                 bank_name = COALESCE(?, bank_name),
-                 cluster_name = COALESCE(?, cluster_name)
-               WHERE user_id = ?`,
-                            [
-                                pmKisanId || null,
-                                khasraNo || null,
-                                landSizeAcres ? Number(landSizeAcres) : null,
-                                aadhaarNo || null,
-                                panNo || null,
-                                bankAccountNo || null,
-                                bankIfsc || null,
-                                bankName || null,
-                                location || null,
-                                user.id
-                            ]
-                        );
-                    } else {
-                        await pool.query(
-                            `INSERT INTO farmer_profiles (user_id, cluster_name, pm_kisan_id, khasra_khatauni_no, land_size_acres, verified, aadhaar_no, pan_no, bank_account_no, bank_ifsc, bank_name)
-               VALUES (?, ?, ?, ?, ?, TRUE, ?, ?, ?, ?, ?)`,
-                            [
-                                user.id,
-                                location || user.location || 'Agra Farm Cluster',
-                                pmKisanId || null,
-                                khasraNo || null,
-                                landSizeAcres ? Number(landSizeAcres) : 3.5,
-                                aadhaarNo || null,
-                                panNo || null,
-                                bankAccountNo || null,
-                                bankIfsc || null,
-                                bankName || null
-                            ]
-                        );
-                    }
-                }
-
-                const [refreshedRows] = await pool.query('SELECT * FROM users WHERE id = ?', [user.id]);
-                user = refreshedRows[0];
-            }
-        }
-
-        // Build unified frontend-friendly user payload
-        let userPayload;
-        if (user.role === 'FARMER') {
-            const [fpList] = await pool.query('SELECT * FROM farmer_profiles WHERE user_id = ?', [user.id]);
-            const fp = fpList[0] || {};
-            userPayload = {
-                id: user.id,
-                phone: user.phone,
-                name: user.name,
-                role: 'FARMER',
-                location: user.location,
-                verificationStatus: user.verification_status || 'VERIFIED',
-                accountStatus: user.account_status || 'ACTIVE',
-                pmKisanId: fp.pm_kisan_id || null,
-                khasraNo: fp.khasra_khatauni_no || null,
-                landSizeAcres: fp.land_size_acres != null ? Number(fp.land_size_acres) : 3.5,
-                clusterLocation: fp.cluster_name || user.location || 'Agra Farm Cluster',
-                rating: fp.rating != null ? Number(fp.rating) : 4.9,
-                aadhaarNo: fp.aadhaar_no || user.aadhaar_no || null,
-                panNo: fp.pan_no || user.pan_no || null,
-                bankAccountNo: fp.bank_account_no || user.bank_account_no || null,
-                bankIfsc: fp.bank_ifsc || user.bank_ifsc || null,
-                bankName: fp.bank_name || user.bank_name || null,
-            };
-        } else if (user.role === 'BUYER') {
-            userPayload = {
-                id: user.id,
-                phone: user.phone,
-                name: user.name,
-                role: 'BUYER',
-                location: user.location,
-                verificationStatus: user.verification_status || 'VERIFIED',
-                accountStatus: user.account_status || 'ACTIVE',
-                gstin: user.gstin || null,
-                businessLegalName: user.business_legal_name || user.name || null,
-                fssaiLicense: user.fssai_license || null,
-                aadhaarNo: user.aadhaar_no || null,
-                panNo: user.pan_no || (user.gstin ? user.gstin.slice(2, 12) : null),
-                bankAccountNo: user.bank_account_no || null,
-                bankIfsc: user.bank_ifsc || null,
-                bankName: user.bank_name || null,
-            };
-        } else {
-            userPayload = {
-                id: user.id,
-                phone: user.phone,
-                name: user.name,
-                role: 'ADMIN',
-                location: user.location,
-                verificationStatus: 'VERIFIED',
-                accountStatus: 'ACTIVE',
-            };
-        }
-
-        const token = jwt.sign(
-            { id: user.id, phone: user.phone, role: user.role, name: user.name },
-            JWT_SECRET,
-            { expiresIn: '7d' }
-        );
-
-        res.json({
-            success: true,
-            isNewUser: false,
-            token,
-            user: userPayload,
+        return res.status(503).json({
+            success: false,
+            error: 'Identity document, selfie liveness, and face-match verification are not configured. No login or registration was completed.',
         });
     } catch (err) {
-        console.error('verify-otp error:', err);
-        res.status(500).json({ error: 'Failed to verify OTP' });
+        console.error('verify-otp error:', err.message);
+        return res.status(err.status || 502).json({ success: false, error: err.message || 'Failed to verify OTP.' });
     }
 });
 
 app.get('/api/auth/me', (req, res) => {
+    if (!JWT_SECRET || JWT_SECRET.length < 32) {
+        return res.status(503).json({ error: 'Authentication is not configured on this server.' });
+    }
     const authHeader = req.headers['authorization'];
     const token = authHeader && authHeader.split(' ')[1];
     if (!token) return res.status(401).json({ error: 'No token provided' });

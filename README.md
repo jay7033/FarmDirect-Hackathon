@@ -14,7 +14,7 @@
 
 **FarmDirect** is a modern agricultural disintermediation and refrigerated cold-chain platform designed to eliminate exploitative mandi middlemen, guarantee fair prices above MSP to farmers, prevent speculative hoarding for consumers, and prevent post-harvest food waste through real-time IoT temperature monitoring.
 
-Traditional APMC mandis subject farmers to a multi-layered chain of village aggregators, commission agents (*arhatiyas*), and mandi cartels—diluting the farmer's share to under 35% of the consumer rupee. FarmDirect establishes a transparent, direct farmgate-to-buyer corridor with digital escrow, verifiable identity, and guaranteed cold-chain delivery.
+Traditional APMC mandis subject farmers to a multi-layered chain of village aggregators, commission agents (*arhatiyas*), and mandi cartels—diluting the farmer's share to under 35% of the consumer rupee. FarmDirect prototypes a transparent, direct farmgate-to-buyer corridor. Live identity verification requires authorized providers and is currently disabled.
 
 ---
 
@@ -26,7 +26,7 @@ Traditional APMC mandis subject farmers to a multi-layered chain of village aggr
 | **WebRTC & Live Camera Viewfinder** | **Direct Hardware MediaStream** | In-app live camera viewfinder (`getUserMedia`) with framing reticle, dual-facing camera switch, and native `@capacitor/camera` hardware trigger for fresh produce verification. |
 | **Recharts Data Visualization** (`recharts 3.10`) | **Arbitrage & Financial Charts** | Real-time comparative net in-hand realization charts contrasting FarmDirect against traditional APMCs after commission and cess deductions. |
 | **Agmarknet & e-NAM Data Sync** | **Government Benchmarks** | Daily automated ingestion of wholesale arrival volumes and modal, minimum, and maximum rates from Ministry of Agriculture APMC mandis. |
-| **India Stack / DPI (Meon & DigiLocker)** | **Identity & DBT Banking** | Real-time Aadhaar e-KYC, PAN authentication, and Meon Penny Drop bank account validation for instant IMPS DBT payouts. |
+| **Identity, SMS & KYC integrations** | **Provider-gated authentication** | Twilio Verify SMS support is available when configured. Aadhaar, PAN, land/GST, bank, selfie liveness, and face-match checks are not configured; login and registration fail closed rather than report simulated verification. |
 | **IoT Cold-Chain Telematics** | **Sensors & Hardware Simulation** | Real-time 2°–6°C chamber temperature monitoring, relative humidity tracking, GPS coordinates, and Amazon-style 4-digit OTP delivery security. |
 | **Driver Detention & Salvage Protocol** | **Logistics Risk Management** | GPS Geofence (<35m), dynamic grace countdown, Admin-governed demurrage (₹25/hr retail doorstep waiting vs ₹150/hr wholesale reefer), IVR siren, and emergency APMC / Darkstore salvage re-route. |
 | **Kisan Vaani Voice Assistant** | **Multilingual Speech AI** | Web Speech API speech-to-text allowing hands-free crop listing via voice in Hindi and regional dialects. |
@@ -78,7 +78,7 @@ Charting & Stats:  Recharts 3.10
 Backend & APIs:    Node.js · Express 4 · REST · JWT
 Database Layer:    MySQL 8.0 (InnoDB · Normalized 3NF Schema · Connection Pool)
 Cloud Infrastructure: Ubuntu 24.04 LTS (`169.58.5.209`) · Nginx Reverse Proxy · PM2
-DPI Integrations:  Agmarknet · e-NAM · PM-KISAN · DigiLocker / UIDAI · Cashfree Escrow
+DPI targets (provider integrations required): Agmarknet · e-NAM · PM-KISAN · DigiLocker / UIDAI · Cashfree Escrow
 ```
 
 ---
@@ -112,26 +112,26 @@ cd android
 
 ---
 
-## 👥 6. Evaluator Personas for Live Testing
+## 👥 6. Authentication & Identity Verification Setup
 
-Live server: [http://169.58.5.209:3000](http://169.58.5.209:3000) (Universal Sandbox OTP: **`2026`**):
+Authentication is intentionally fail-closed. In the Vite development server only, the phone form generates a random, five-minute demo code in the browser so the OTP screen can be tested without SMS. The UI labels it as a demo; it does not verify phone ownership, create an account, or start a session. Production builds do not include this demo path. Twilio Verify SMS OTP can be enabled by configuring `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_VERIFY_SERVICE_SID` in the server's private `.env`.
 
-| Persona | Registered Phone | Access & Primary Demo Capabilities |
-| :--- | :--- | :--- |
-| **Farmer (Agra Cluster)** | `+91 98765 43210` | Live Camera Harvest Listing, Mandi Arbitrage Matrix, AI APEDA Quality Scanner, Kisan Vaani Voice Assistant, Farm-to-Fork Trust Passport. |
-| **Household Retail Buyer** | `+91 98112 00000` | Anti-hoarding 2 kg capped cart, live 4°C IoT cold-chain tracker, 4-digit security OTP, pre-shipment order cancellation with 100% refund. |
-| **Wholesaler (B2B Commercial)** | `+91 98112 99881` | Bulk ordering (100 kg+), GSTIN/FSSAI verified badge, Driver Gate Detention protocol, Reefer demurrage tracking. |
-| **Market Authority Admin** | `+91 99999 00000` | Zero-hardcoding dynamic market rules, photo freshness SLA sliders, ECA rationing toggles, dispute resolution desk. |
+Real identity checks (Aadhaar/DigiLocker, PAN, farmer land records, GST, business identity), selfie liveness, and face matching at login still require an authorized provider integration and valid credentials. Until that is implemented, OTP verification does not create an account or start a session. Do not enter real Aadhaar/PAN numbers or upload identity/selfie images into this build.
+
+Copy `.env.example` to `.env`, add credentials only from provider accounts you control, and never commit `.env` or expose provider secrets in frontend variables. The sample environment file contains placeholders only.
 
 ---
 
-## 🖥️ 7. Server Access & Deployment Guide
+## 👥 7. Evaluator Personas
+
+There are no demo sign-in shortcuts or shared OTPs. The development-only generated code is strictly for testing the OTP UI and cannot authenticate users. Evaluator accounts must be provisioned through a configured authentication and identity-verification provider; do not use sample phone numbers or fabricated verification results.
+
+---
+
+## 🖥️ 8. Server Access & Deployment Guide
 
 ### Remote Cloud Server SSH Access
-```bash
-ssh root@169.58.5.209
-# Password: Ajay2026
-```
+Connect using an SSH key or a password managed outside this repository. Never document server passwords, API keys, or other credentials in source files.
 
 ### Deploying Updates to Live Production
 ```bash

@@ -131,8 +131,8 @@ const STORAGE_PRODUCTS_KEY = 'farmdirect_products_v1';
 const STORAGE_ORDERS_KEY = 'farmdirect_orders_v1';
 const STORAGE_ROLE_KEY = 'farmdirect_role_v1';
 const STORAGE_LANG_KEY = 'farmdirect_lang_v1';
-const STORAGE_AUTH_KEY = 'farmdirect_auth_v1';
-const STORAGE_USER_KEY = 'farmdirect_user_v1';
+const STORAGE_AUTH_KEY = 'farmdirect_auth_v2';
+const STORAGE_USER_KEY = 'farmdirect_user_v2';
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     const [role, setRoleState] = useState<UserRole>(() => {

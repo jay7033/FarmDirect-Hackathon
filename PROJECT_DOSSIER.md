@@ -251,7 +251,7 @@ erDiagram
 
 ## 8. Alignment with Government of India Initiatives
 
-1. **PM-KISAN (Pradhan Mantri Kisan Samman Nidhi)**: Integrated KYC authentication verifying land records and smallholder status.
+1. **PM-KISAN (Pradhan Mantri Kisan Samman Nidhi)**: Planned provider integration for verifying land records and smallholder status; live verification is not configured in this build.
 2. **e-NAM (National Agriculture Market)**: Complements e-NAM by solving the "first-mile refrigerated logistics" barrier.
 3. **Food Safety & Standards Authority of India (FSSAI)**: Mandates food safety compliance for all commercial B2B procurement.
 4. **GST E-Way Bill System**: Automated commercial invoices with GSTIN validation for highway checkpost clearance.
@@ -259,17 +259,10 @@ erDiagram
 
 ---
 
-## 9. Live Evaluation & Demo Access
+## 9. Evaluation & Authentication Status
 
-Evaluators and judges can test the live system across devices:
+The app's demo OTP and demo-login shortcuts have been removed. Authentication fails closed until an SMS provider and authorized identity/selfie liveness provider are configured:
 
 * **Production Web App**: [http://169.58.5.209:3000](http://169.58.5.209:3000)
 * **Direct Android APK Download**: [http://169.58.5.209:3000/downloads/farmdirect-latest.apk](http://169.58.5.209:3000/downloads/farmdirect-latest.apk)
-* **phpMyAdmin Database Console**: [http://169.58.5.209/phpmyadmin/](http://169.58.5.209/phpmyadmin/)  
-  *(User: `farmdirect_user` | Database: `farmdirect_db`)*
-* **Universal Demo OTP**: `2026` (bypasses SMS gateway delays for testing)
-* **Pre-Seeded Evaluator Persona Shortcuts**:
-  1. **Demo: Farmer** (`+91 98765 43210` · Rajesh Kumar · Agra Cluster)
-  2. **Demo: Normal Buyer** (`+91 98112 00000` · Household Pack · 2 kg Max Cap)
-  3. **Demo: Wholesaler** (`+91 98112 99881` · AgroPure Processing · GSTIN Verified)
-  4. **Demo: Admin Ops** (`+91 99999 00000` · Market Authority Policy & Disputes Console)
+* Do not submit real identity numbers or selfies until the authorized provider flow is configured.

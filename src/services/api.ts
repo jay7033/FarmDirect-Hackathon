@@ -2,16 +2,20 @@ import { Product, Order, OrderStatus, MarketRules, SupportTicket, AccountStatus 
 
 const API_BASE = import.meta.env.VITE_API_URL || '';
 
-export async function sendOtp(phone: string): Promise<{ success: boolean; message: string; otp?: string }> {
+export async function sendOtp(phone: string): Promise<{ success: boolean; message?: string; error?: string }> {
     try {
         const res = await fetch(`${API_BASE}/api/auth/send-otp`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ phone }),
         });
-        return await res.json();
-    } catch {
-        return { success: true, message: 'Demo mode active. Use OTP: 2026', otp: '2026' };
+        const result = await res.json();
+        return res.ok ? result : { success: false, error: result.error || 'Unable to send OTP.' };
+    } catch (error) {
+        return {
+            success: false,
+            error: error instanceof Error ? error.message : 'Authentication server is unavailable.',
+        };
     }
 }
 
@@ -42,35 +46,13 @@ export async function verifyOtp(
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ phone, otp, role, name, ...kycData }),
         });
-        return await res.json();
-    } catch {
-        if (otp === '2026') {
-            return {
-                success: true,
-                isNewUser: false,
-                token: 'demo-local-jwt-token',
-                user: {
-                    id: 'USER-001',
-                    phone,
-                    name: name || (role === 'FARMER' ? 'Farmer' : role === 'BUYER' ? 'Buyer' : 'Admin'),
-                    role: role || 'FARMER',
-                    location: kycData?.location || 'Agra Farm Cluster',
-                    verificationStatus: 'VERIFIED',
-                    gstin: kycData?.gstin || undefined,
-                    businessLegalName: kycData?.businessLegalName || undefined,
-                    fssaiLicense: kycData?.fssaiLicense || undefined,
-                    pmKisanId: kycData?.pmKisanId || undefined,
-                    khasraNo: kycData?.khasraNo || undefined,
-                    landSizeAcres: kycData?.landSizeAcres || undefined,
-                    aadhaarNo: kycData?.aadhaarNo || undefined,
-                    panNo: kycData?.panNo || undefined,
-                    bankAccountNo: kycData?.bankAccountNo || undefined,
-                    bankIfsc: kycData?.bankIfsc || undefined,
-                    bankName: kycData?.bankName || undefined,
-                },
-            };
-        }
-        return { success: false, error: 'Invalid OTP. Please enter 2026.' };
+        const result = await res.json();
+        return res.ok ? result : { success: false, error: result.error || 'OTP verification failed.' };
+    } catch (error) {
+        return {
+            success: false,
+            error: error instanceof Error ? error.message : 'Authentication server is unavailable.',
+        };
     }
 }
 
@@ -82,21 +64,10 @@ export async function verifyBankIfscApi(ifsc: string): Promise<{ success: boolea
             return { success: false, error: err.error || 'Invalid IFSC code' };
         }
         return await res.json();
-    } catch {
-        const prefix = ifsc.toUpperCase().slice(0, 4);
-        const map: Record<string, string> = {
-            SBIN: 'State Bank of India',
-            PUNB: 'Punjab National Bank',
-            HDFC: 'HDFC Bank',
-            ICIC: 'ICICI Bank',
-            BARB: 'Bank of Baroda',
-            CNRB: 'Canara Bank',
-            UBIN: 'Union Bank of India'
-        };
+    } catch (error) {
         return {
-            success: true,
-            bankName: map[prefix] || `${prefix} Commercial Bank`,
-            dbtEnabled: true
+            success: false,
+            error: error instanceof Error ? error.message : 'Bank verification service is unavailable.',
         };
     }
 }
@@ -120,18 +91,8 @@ export async function verifyMeonPennyDropApi(accountNumber: string, ifsc: string
             body: JSON.stringify({ accountNumber, ifsc, name, phone })
         });
         return await res.json();
-    } catch {
-        return {
-            success: true,
-            provider: 'MEON_TECHNOLOGIES',
-            environment: 'UAT',
-            uatUserId: '68409216BF652',
-            bankName: 'State Bank of India',
-            registeredName: name || 'Account Holder',
-            pennyDropStatus: 'SUCCESS',
-            dbtStatus: 'DBT_JAN_DHAN_ENABLED',
-            referenceId: 'MEON_PD_OFFLINE_' + Date.now()
-        };
+    } catch (error) {
+        return { success: false, error: error instanceof Error ? error.message : 'Bank verification service is unavailable.' };
     }
 }
 
@@ -152,16 +113,8 @@ export async function verifyMeonPanApi(pan: string, name?: string, dob?: string)
             body: JSON.stringify({ pan, name, dob })
         });
         return await res.json();
-    } catch {
-        return {
-            success: true,
-            provider: 'MEON_TECHNOLOGIES',
-            pan: pan.toUpperCase(),
-            name: name || 'Verified Taxpayer',
-            panStatus: 'ACTIVE',
-            seedingStatus: 'AADHAAR_SEEDED',
-            referenceId: 'MEON_PAN_OFFLINE_' + Date.now()
-        };
+    } catch (error) {
+        return { success: false, error: error instanceof Error ? error.message : 'PAN verification service is unavailable.' };
     }
 }
 
@@ -181,16 +134,8 @@ export async function verifyMeonAadhaarApi(aadhaarNumber: string, name?: string,
             body: JSON.stringify({ aadhaarNumber, name, phone })
         });
         return await res.json();
-    } catch {
-        const clean = aadhaarNumber.replace(/\D/g, '');
-        return {
-            success: true,
-            provider: 'MEON_DIGILOCKER',
-            maskedAadhaar: 'XXXX XXXX ' + clean.slice(-4),
-            demographicMatch: true,
-            status: 'VERIFIED',
-            referenceId: 'MEON_DL_OFFLINE_' + Date.now()
-        };
+    } catch (error) {
+        return { success: false, error: error instanceof Error ? error.message : 'Aadhaar verification service is unavailable.' };
     }
 }
 
@@ -469,22 +414,8 @@ export async function verifyGstApi(gstin: string): Promise<{ success: boolean; d
             };
         }
         return { success: false, error: json.error || 'Invalid GSTIN format.' };
-    } catch {
-        const cleanGst = gstin.trim().toUpperCase();
-        if (cleanGst.length === 15) {
-            return {
-                success: true,
-                data: {
-                    gstin: cleanGst,
-                    legalBusinessName: 'FreshBasket Retail Enterprises Pvt Ltd',
-                    state: 'Delhi (07)',
-                    pan: cleanGst.slice(2, 12),
-                    status: 'Active',
-                    taxpayerType: 'Regular Commercial Wholesaler'
-                }
-            };
-        }
-        return { success: false, error: 'Invalid GSTIN format. Must be 15 alphanumeric characters.' };
+    } catch (error) {
+        return { success: false, error: error instanceof Error ? error.message : 'GST verification service is unavailable.' };
     }
 }
 
@@ -496,19 +427,8 @@ export async function verifyFarmerLandApi(pmKisanId: string, khasraNo: string): 
             body: JSON.stringify({ pmKisanId, khasraNo }),
         });
         return await res.json();
-    } catch {
-        return {
-            success: true,
-            data: {
-                pmKisanId,
-                khasraNo,
-                landHolder: 'Rajesh Kumar',
-                landSizeAcres: 3.5,
-                villageCluster: 'Agra Rural Revenue District',
-                status: 'VERIFIED_ACTIVE',
-                directBenefitTransferStatus: 'Active - Aadhaar Linked'
-            }
-        };
+    } catch (error) {
+        return { success: false, error: error instanceof Error ? error.message : 'Farmer land verification service is unavailable.' };
     }
 }
 
@@ -767,5 +687,3 @@ export async function updateTicketStatusApi(
         return { success: false, error: 'Failed to update ticket' };
     }
 }
-
-

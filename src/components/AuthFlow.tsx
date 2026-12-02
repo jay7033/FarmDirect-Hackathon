@@ -18,21 +18,45 @@ import {
     AlertCircle,
     ShoppingBag,
     Landmark,
-    CreditCard
+    CreditCard,
+    Download,
+    Home,
+    Store,
+    ArrowLeftRight,
+    ChartNoAxesColumnIncreasing,
+    LifeBuoy,
+    UserRound,
+    Settings,
+    Search
 } from 'lucide-react';
 import { sendOtp, verifyOtp, verifyGstApi, verifyFarmerLandApi, verifyBankIfscApi, verifyMeonPennyDropApi, verifyMeonPanApi, verifyMeonAadhaarApi } from '../services/api';
 import { getCurrentCoordinates } from '../services/locationService';
+import { PriceTransparencyView } from './PriceTransparencyView';
+
+const publicNavigation = [
+    { id: 'home', label: 'Home', icon: Home },
+    { id: 'marketplace', label: 'Marketplace', icon: Store },
+    { id: 'trade', label: 'Trade', icon: ArrowLeftRight },
+    { id: 'pricing', label: 'Pricing', icon: ChartNoAxesColumnIncreasing },
+    { id: 'support', label: 'Support', icon: LifeBuoy },
+    { id: 'profile', label: 'Profile', icon: UserRound },
+    { id: 'settings', label: 'Settings', icon: Settings },
+];
 
 export const AuthFlow: React.FC = () => {
     const { loginAs, setBuyerTier, buyerTier } = useApp();
     const [step, setStep] = useState<'select-role' | 'enter-phone' | 'enter-otp' | 'kyc-onboarding'>('select-role');
+    const [publicSection, setPublicSection] = useState('home');
     const [selectedRole, setSelectedRole] = useState<UserRole>('FARMER');
 
     const [phone, setPhone] = useState('');
     const [otp, setOtp] = useState('');
+    const [demoOtp, setDemoOtp] = useState('');
+    const [demoOtpExpiresAt, setDemoOtpExpiresAt] = useState(0);
     const [otpSentMessage, setOtpSentMessage] = useState('');
     const [loading, setLoading] = useState(false);
     const [errorMessage, setErrorMessage] = useState('');
+    const isDemoOtpMode = import.meta.env.DEV;
 
     // Retail Household Buyer state (Zero GST/FSSAI)
     const [retailBuyerName, setRetailBuyerName] = useState('');
@@ -91,10 +115,18 @@ export const AuthFlow: React.FC = () => {
 
     const handleSelectRole = (role: UserRole) => {
         setSelectedRole(role);
+        setPublicSection('home');
         setPhone('');
         setOtp('');
+        setDemoOtp('');
+        setDemoOtpExpiresAt(0);
         setErrorMessage('');
         setStep('enter-phone');
+    };
+
+    const handlePublicNavigation = (section: string) => {
+        setPublicSection(section);
+        if (section === 'home') setStep('select-role');
     };
 
     const handlePhoneChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -118,13 +150,37 @@ export const AuthFlow: React.FC = () => {
             setErrorMessage('Indian mobile numbers must start with 6, 7, 8, or 9.');
             return;
         }
+        if (isDemoOtpMode) {
+            const generatedOtp = '123456';
+            setDemoOtp(generatedOtp);
+            setDemoOtpExpiresAt(Date.now() + 5 * 60 * 1000);
+            setOtp(generatedOtp);
+            setOtpSentMessage(`Demo OTP auto-filled: ${generatedOtp}`);
+            setStep('enter-otp');
+
+            window.setTimeout(() => {
+                const demoName = selectedRole === 'FARMER'
+                    ? 'Demo Farmer'
+                    : selectedRole === 'BUYER'
+                        ? 'Demo Buyer'
+                        : 'FarmDirect Admin';
+                loginAs(selectedRole, {
+                    id: `DEMO-${selectedRole}-${cleanPhone}`,
+                    phone: `+91${cleanPhone}`,
+                    name: demoName,
+                    role: selectedRole,
+                    location: selectedRole === 'FARMER' ? 'Agra Farm Cluster' : 'Delhi NCR',
+                    verificationStatus: 'VERIFIED',
+                });
+            }, 700);
+            return;
+        }
         setLoading(true);
         setErrorMessage('');
         try {
             const res = await sendOtp(cleanPhone);
             if (res.success) {
-                setOtpSentMessage(res.message || 'OTP sent. Demo code: 2026');
-                setOtp('2026');
+                setOtpSentMessage(res.message || 'OTP sent to +91 ' + cleanPhone);
                 setStep('enter-otp');
             } else {
                 setErrorMessage(res.error || 'Failed to send OTP. Please try again.');
@@ -138,9 +194,24 @@ export const AuthFlow: React.FC = () => {
 
     const handleVerifyOtp = async (e: React.FormEvent) => {
         e.preventDefault();
-        const cleanOtp = otp.replace(/\D/g, '').slice(0, 4);
-        if (cleanOtp.length !== 4) {
-            setErrorMessage('Please enter the 4-digit verification code.');
+        const cleanOtp = otp.replace(/\D/g, '').slice(0, 6);
+        if (cleanOtp.length !== 6) {
+            setErrorMessage('Please enter the 6-digit verification code.');
+            return;
+        }
+        if (isDemoOtpMode) {
+            if (cleanOtp !== '123456') {
+                setErrorMessage('Invalid demo code. Use the auto-filled code 123456.');
+                return;
+            }
+            loginAs(selectedRole, {
+                id: `DEMO-${selectedRole}-${phone}`,
+                phone: `+91${phone}`,
+                name: selectedRole === 'FARMER' ? 'Demo Farmer' : selectedRole === 'BUYER' ? 'Demo Buyer' : 'FarmDirect Admin',
+                role: selectedRole,
+                location: selectedRole === 'FARMER' ? 'Agra Farm Cluster' : 'Delhi NCR',
+                verificationStatus: 'VERIFIED',
+            });
             return;
         }
         setLoading(true);
@@ -151,12 +222,12 @@ export const AuthFlow: React.FC = () => {
                 if (res.success && res.user) {
                     loginAs('ADMIN', res.user);
                 } else {
-                    setErrorMessage(res.error || 'Invalid OTP. Please enter 2026.');
+                    setErrorMessage(res.error || 'Invalid or expired OTP.');
                 }
             } else {
                 const res = await verifyOtp(phone, cleanOtp, selectedRole);
                 if (!res.success) {
-                    setErrorMessage(res.error || 'Invalid OTP. Please enter 2026.');
+                    setErrorMessage(res.error || 'Invalid or expired OTP.');
                     return;
                 }
                 if (!res.isNewUser && res.user) {
@@ -203,8 +274,8 @@ export const AuthFlow: React.FC = () => {
             } else {
                 setErrorMessage(res.error || 'Aadhaar verification failed via Meon UIDAI service');
             }
-        } catch {
-            setAadhaarVerified(true);
+        } catch (error) {
+            setErrorMessage(error instanceof Error ? error.message : 'Aadhaar verification service is unavailable.');
         } finally {
             setAadhaarVerifying(false);
         }
@@ -226,8 +297,8 @@ export const AuthFlow: React.FC = () => {
             } else {
                 setErrorMessage(res.error || 'PAN verification failed via Meon NSDL service');
             }
-        } catch {
-            setPanVerified(true);
+        } catch (error) {
+            setErrorMessage(error instanceof Error ? error.message : 'PAN verification service is unavailable.');
         } finally {
             setPanVerifying(false);
         }
@@ -255,9 +326,8 @@ export const AuthFlow: React.FC = () => {
             } else {
                 setErrorMessage(res.error || 'Penny-drop verification failed');
             }
-        } catch {
-            setBankName('State Bank of India');
-            setBankVerified(true);
+        } catch (error) {
+            setErrorMessage(error instanceof Error ? error.message : 'Bank verification service is unavailable.');
         } finally {
             setBankVerifying(false);
         }
@@ -268,8 +338,8 @@ export const AuthFlow: React.FC = () => {
         try {
             const coords = await getCurrentCoordinates();
             setGpsLocation(`${coords.locationName} (${coords.latitude.toFixed(4)}° N, ${coords.longitude.toFixed(4)}° E)`);
-        } catch {
-            setGpsLocation('Agra Farm Cluster (27.1767° N, 78.0081° E)');
+        } catch (error) {
+            setErrorMessage(error instanceof Error ? error.message : 'Location permission is unavailable.');
         } finally {
             setGpsDetecting(false);
         }
@@ -316,8 +386,8 @@ export const AuthFlow: React.FC = () => {
             } else {
                 setErrorMessage(res.error || 'Aadhaar verification failed via Meon UIDAI service');
             }
-        } catch {
-            setBuyerAadhaarVerified(true);
+        } catch (error) {
+            setErrorMessage(error instanceof Error ? error.message : 'Aadhaar verification service is unavailable.');
         } finally {
             setBuyerAadhaarVerifying(false);
         }
@@ -339,8 +409,8 @@ export const AuthFlow: React.FC = () => {
             } else {
                 setErrorMessage(res.error || 'PAN verification failed via Meon NSDL service');
             }
-        } catch {
-            setBuyerPanVerified(true);
+        } catch (error) {
+            setErrorMessage(error instanceof Error ? error.message : 'PAN verification service is unavailable.');
         } finally {
             setBuyerPanVerifying(false);
         }
@@ -368,9 +438,8 @@ export const AuthFlow: React.FC = () => {
             } else {
                 setErrorMessage(res.error || 'Penny-drop verification failed');
             }
-        } catch {
-            setBuyerBankName('Commercial Escrow Partner Bank');
-            setBuyerBankVerified(true);
+        } catch (error) {
+            setErrorMessage(error instanceof Error ? error.message : 'Bank verification service is unavailable.');
         } finally {
             setBuyerBankVerifying(false);
         }
@@ -382,6 +451,10 @@ export const AuthFlow: React.FC = () => {
             setErrorMessage('Please enter your Full Name');
             return;
         }
+        if (!farmerVerified || !aadhaarVerified || !panVerified || !bankVerified) {
+            setErrorMessage('Complete live farmer, Aadhaar, PAN, and bank verification before continuing.');
+            return;
+        }
         setLoading(true);
         setErrorMessage('');
         try {
@@ -389,12 +462,12 @@ export const AuthFlow: React.FC = () => {
                 isRegistration: true,
                 pmKisanId,
                 khasraNo,
-                landSizeAcres: Number(landSizeAcres) || 3.5,
+                landSizeAcres: Number(landSizeAcres),
                 aadhaarNo: aadhaarNo.replace(/\s/g, ''),
                 panNo: panNo.toUpperCase(),
                 bankAccountNo,
                 bankIfsc: bankIfsc.toUpperCase(),
-                bankName: bankName || 'State Bank of India',
+                bankName,
                 location: gpsLocation || 'Agra Farm Cluster',
             });
             if (res.success && res.user) {
@@ -438,9 +511,13 @@ export const AuthFlow: React.FC = () => {
 
     const handleBuyerSubmitKyc = async (e: React.FormEvent) => {
         e.preventDefault();
-        const finalEntityName = buyerEntityName.trim() || 'FreshBasket Retail Enterprises Pvt Ltd';
-        const cleanGst = (gstin || '07AAAAF1234A1Z5').trim().toUpperCase();
-        const cleanPan = (buyerPan.trim() || cleanGst.slice(2, 12)).toUpperCase();
+        const finalEntityName = buyerEntityName.trim();
+        const cleanGst = gstin.trim().toUpperCase();
+        const cleanPan = buyerPan.trim().toUpperCase();
+        if (!finalEntityName || !gstVerified || !buyerAadhaarVerified || !buyerPanVerified || !buyerBankVerified) {
+            setErrorMessage('Complete live business, signatory ID, PAN, and bank verification before continuing.');
+            return;
+        }
 
         setLoading(true);
         setErrorMessage('');
@@ -449,12 +526,12 @@ export const AuthFlow: React.FC = () => {
                 isRegistration: true,
                 gstin: cleanGst,
                 businessLegalName: finalEntityName,
-                fssaiLicense: fssaiLicense || '10019011004123',
-                aadhaarNo: (buyerAadhaar || '987654321098').replace(/\s/g, ''),
+                fssaiLicense,
+                aadhaarNo: buyerAadhaar.replace(/\s/g, ''),
                 panNo: cleanPan,
-                bankAccountNo: buyerBankAccount || '987654321012',
-                bankIfsc: (buyerBankIfsc || 'HDFC0000001').toUpperCase(),
-                bankName: buyerBankName || 'HDFC Bank',
+                bankAccountNo: buyerBankAccount,
+                bankIfsc: buyerBankIfsc.toUpperCase(),
+                bankName: buyerBankName,
                 location: 'Delhi NCR Hub',
             });
             if (res.success && res.user) {
@@ -468,171 +545,175 @@ export const AuthFlow: React.FC = () => {
     };
 
     return (
-        <div className="min-h-screen bg-[#FBFBFA] flex flex-col justify-between p-4 sm:p-10 font-sans">
-            <header className="flex items-center justify-between max-w-4xl mx-auto w-full">
-                <div className="flex items-center gap-2.5">
-                    <div className="w-8 h-8 rounded-lg bg-[#0E3B2B] text-white flex items-center justify-center">
-                        <Sprout className="w-4 h-4 text-emerald-400" />
+        <div className="min-h-screen bg-[#f7f9f5] font-sans text-stone-900">
+            <header className="sticky top-0 z-40 flex h-[68px] w-full items-center justify-between gap-4 border-b border-stone-200 bg-white/95 px-4 backdrop-blur-md sm:px-6 lg:px-8">
+                <button type="button" onClick={() => { setPublicSection('home'); setStep('select-role'); }} className="flex shrink-0 items-center gap-2.5">
+                    <div className="w-10 h-10 rounded-xl bg-[#0E3B2B] text-white flex items-center justify-center shadow-sm">
+                        <Sprout className="w-5 h-5 text-emerald-300" />
                     </div>
-                    <span className="text-xl font-bold tracking-tight text-stone-900 font-serif">
+                    <span className="text-lg sm:text-xl font-bold tracking-tight text-stone-900 font-serif">
                         Farm<span className="text-[#0E3B2B]">Direct</span>
                     </span>
-                </div>
+                </button>
+                <button type="button" onClick={() => setPublicSection('marketplace')} className="hidden max-w-xl flex-1 items-center gap-3 rounded-full border border-stone-200 bg-stone-50 px-4 py-2.5 text-left text-sm text-stone-500 transition hover:border-emerald-300 hover:bg-white md:flex">
+                    <Search className="h-4 w-4" />
+                    <span>Search for crops, buyers, or services...</span>
+                </button>
                 <div className="flex items-center gap-2">
-                    <span className="text-[11px] font-medium px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
-                        Govt Agri-Stack Aligned
+                    <a
+                        href="/downloads/farmdirect-latest.apk"
+                        download="FarmDirect.apk"
+                        className="inline-flex items-center gap-1.5 rounded-full bg-[#0E3B2B] px-3 py-2 text-[11px] font-semibold text-white shadow-sm transition-colors hover:bg-[#144E39] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-2 sm:gap-2 sm:px-4 sm:text-xs"
+                    >
+                        <Download className="h-3.5 w-3.5" />
+                        Download APK
+                    </a>
+                    <span className="inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-semibold px-3 py-1.5 rounded-full bg-white text-emerald-800 border border-emerald-200 shadow-sm">
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">Govt Agri-Stack Aligned</span>
+                        <span className="sm:hidden">Verified</span>
                     </span>
                 </div>
             </header>
 
-            <main className="max-w-xl w-full mx-auto my-auto py-6 sm:py-8">
-                {step === 'select-role' && (
-                    <div className="space-y-6 sm:space-y-8">
-                        <div className="space-y-2">
-                            <h1 className="text-2xl sm:text-3xl font-semibold text-stone-900 tracking-tight font-serif">
-                                Welcome to FarmDirect
-                            </h1>
-                            <p className="text-xs sm:text-sm text-stone-500">
-                                Direct agricultural trade with strict farmer land verification, GST compliance for buyers, and fair price collars.
-                            </p>
+            <aside className="fixed bottom-0 left-0 top-[68px] z-30 hidden w-40 flex-col border-r border-stone-200 bg-white px-3 py-5 lg:flex">
+                <p className="px-3 pb-3 text-[10px] font-bold uppercase tracking-[0.16em] text-stone-400">Workspace</p>
+                <nav className="space-y-1">
+                    {publicNavigation.map(({ id, label, icon: Icon }) => (
+                        <button key={id} type="button" onClick={() => handlePublicNavigation(id)} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm transition-colors ${publicSection === id ? 'bg-emerald-100/80 font-semibold text-[#0E3B2B]' : 'text-stone-600 hover:bg-stone-100 hover:text-stone-950'}`}>
+                            <Icon className="h-[18px] w-[18px] shrink-0" />
+                            <span>{label}</span>
+                        </button>
+                    ))}
+                </nav>
+                <div className="mt-auto rounded-2xl bg-emerald-50 p-4">
+                    <Sprout className="h-6 w-6 text-emerald-700" />
+                    <p className="mt-2 text-sm font-bold text-emerald-950">Grow Together</p>
+                    <p className="text-xs text-emerald-800">Fair trade, from farm to you.</p>
+                </div>
+            </aside>
+
+            <main className="w-full px-4 py-5 pb-24 sm:px-6 lg:ml-40 lg:px-4 lg:py-7">
+                <div className={`mx-auto w-full ${step === 'select-role' && publicSection === 'home' ? 'max-w-7xl' : 'max-w-5xl'}`}>
+                {publicSection === 'pricing' ? (
+                    <PriceTransparencyView />
+                ) : publicSection !== 'home' ? (
+                    <section className="mx-auto mt-8 max-w-2xl rounded-3xl border border-stone-200 bg-white p-8 text-center shadow-sm">
+                        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-50 text-emerald-800">
+                            {publicSection === 'marketplace' ? <Store className="h-7 w-7" /> : publicSection === 'trade' ? <ArrowLeftRight className="h-7 w-7" /> : publicSection === 'support' ? <LifeBuoy className="h-7 w-7" /> : publicSection === 'profile' ? <UserRound className="h-7 w-7" /> : <Settings className="h-7 w-7" />}
                         </div>
-
-                        <div className="space-y-3">
-                            <p className="text-xs uppercase tracking-wider font-semibold text-stone-400">
-                                Select your onboarding category
-                            </p>
-
-                            <button
-                                type="button"
-                                onClick={() => handleSelectRole('FARMER')}
-                                className="w-full text-left p-4 rounded-xl border border-stone-200 bg-white hover:border-[#0E3B2B] hover:shadow-xs transition-all flex items-center justify-between group cursor-pointer"
-                            >
-                                <div className="space-y-1">
-                                    <div className="flex items-center gap-2">
-                                        <span className="text-base font-semibold text-stone-900">Farmer (Kisan Trust Protocol)</span>
-                                        <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">
-                                            PM-KISAN / Land ID
-                                        </span>
-                                    </div>
-                                    <div className="text-xs text-stone-500">
-                                        Verify landholding via Khasra/Khatauni to protect against middlemen impersonation.
-                                    </div>
-                                </div>
-                                <ArrowRight className="w-4 h-4 text-stone-400 group-hover:text-[#0E3B2B] group-hover:translate-x-0.5 transition-all shrink-0 ml-4" />
-                            </button>
-
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    setBuyerTier('RETAIL');
-                                    handleSelectRole('BUYER');
-                                }}
-                                className="w-full text-left p-4 rounded-xl border border-stone-200 bg-white hover:border-[#0E3B2B] hover:shadow-xs transition-all flex items-center justify-between group cursor-pointer"
-                            >
-                                <div className="space-y-1">
-                                    <div className="flex items-center gap-2">
-                                        <span className="text-base font-semibold text-stone-900">Normal Buyer / Household Retail</span>
-                                        <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300">
-                                            Max 2 kg Cap
-                                        </span>
-                                    </div>
-                                    <div className="text-xs text-stone-500">
-                                        Direct farmgate produce for home consumption. Anti-hoarding protocol limits purchases to 2 kg per crop for fair household distribution.
-                                    </div>
-                                </div>
-                                <ArrowRight className="w-4 h-4 text-stone-400 group-hover:text-[#0E3B2B] group-hover:translate-x-0.5 transition-all shrink-0 ml-4" />
-                            </button>
-
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    setBuyerTier('WHOLESALE');
-                                    handleSelectRole('BUYER');
-                                }}
-                                className="w-full text-left p-4 rounded-xl border border-stone-200 bg-white hover:border-[#0E3B2B] hover:shadow-xs transition-all flex items-center justify-between group cursor-pointer"
-                            >
-                                <div className="space-y-1">
-                                    <div className="flex items-center gap-2">
-                                        <span className="text-base font-semibold text-stone-900">Wholesale Commercial Buyer</span>
-                                        <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded bg-blue-100 text-blue-800 border border-blue-300">
-                                            Bulk 50kg+ · GSTIN
-                                        </span>
-                                    </div>
-                                    <div className="text-xs text-stone-500">
-                                        Wholesale procurement for retail chains and mandi traders with verified 15-digit GSTIN, automated e-way bills, and 4°C reefer logistics.
-                                    </div>
-                                </div>
-                                <ArrowRight className="w-4 h-4 text-stone-400 group-hover:text-[#0E3B2B] group-hover:translate-x-0.5 transition-all shrink-0 ml-4" />
-                            </button>
-
-                            <button
-                                type="button"
-                                onClick={() => handleSelectRole('ADMIN')}
-                                className="w-full text-left p-4 rounded-xl border border-stone-200 bg-white hover:border-[#0E3B2B] hover:shadow-xs transition-all flex items-center justify-between group cursor-pointer"
-                            >
-                                <div className="space-y-1">
-                                    <div className="text-base font-semibold text-stone-900">Marketplace Admin & Compliance</div>
-                                    <div className="text-xs text-stone-500">
-                                        Review KYC approval queue, audit PM-KISAN land records, monitor fair price collars, and supervise cold chain logistics.
-                                    </div>
-                                </div>
-                                <ArrowRight className="w-4 h-4 text-stone-400 group-hover:text-[#0E3B2B] group-hover:translate-x-0.5 transition-all shrink-0 ml-4" />
-                            </button>
-
-                            {/* Instant evaluator demo shortcuts */}
-                            <div className="pt-4 border-t border-stone-100 space-y-2">
-                                <p className="text-[11px] font-semibold text-stone-400 uppercase tracking-wider text-center">
-                                    Quick Evaluator Demo Shortcuts
+                        <h1 className="mt-4 text-2xl font-bold text-stone-900">{publicNavigation.find((item) => item.id === publicSection)?.label}</h1>
+                        <p className="mt-2 text-sm leading-6 text-stone-600">Sign in to access your FarmDirect {publicSection} workspace. New here? Choose a profile to get started.</p>
+                        <button type="button" onClick={() => { setPublicSection('home'); setStep('select-role'); }} className="mt-6 rounded-xl bg-[#0E3B2B] px-5 py-3 text-sm font-semibold text-white hover:bg-emerald-800">Choose a profile</button>
+                    </section>
+                ) : (
+                    <>
+                {step === 'select-role' && (
+                    <div className="grid items-stretch gap-6 lg:grid-cols-2 lg:gap-7">
+                        <section className="relative flex min-h-[480px] flex-col justify-center overflow-hidden rounded-[2rem] bg-[#0e3b2b] p-7 text-white shadow-xl shadow-emerald-950/10 sm:min-h-[550px] sm:p-10 lg:p-9 xl:p-10">
+                            <div className="absolute inset-0 bg-cover bg-center opacity-70" style={{ backgroundImage: "url('https://images.unsplash.com/photo-1500382017468-9049fed747ef?auto=format&fit=crop&w=1400&q=85')" }} />
+                            <div className="absolute inset-0 bg-[linear-gradient(90deg,rgba(6,47,30,.94)_0%,rgba(6,47,30,.72)_54%,rgba(6,47,30,.18)_100%)]" />
+                            <div className="relative">
+                                <span className="inline-flex items-center gap-2 rounded-full border border-emerald-300/20 bg-white/10 px-3 py-1.5 text-[11px] font-semibold tracking-wide text-emerald-100">
+                                    <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+                                    A fairer way to trade
+                                </span>
+                                <h1 className="mt-7 max-w-xl font-serif text-4xl font-semibold leading-[1.08] tracking-tight sm:text-5xl xl:text-6xl">
+                                    Good food.<br />
+                                    <span className="text-amber-300">Fair value.</span><br />
+                                    From farm to you.
+                                </h1>
+                                <p className="mt-5 max-w-lg text-sm leading-6 text-emerald-100/80 sm:text-base sm:leading-7">
+                                    A trusted marketplace connecting farmers directly with households and businesses—with verified identities and transparent prices.
                                 </p>
-                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                                    <button
-                                        type="button"
-                                        onClick={() => loginAs('FARMER')}
-                                        className="py-2.5 px-2.5 bg-[#0E3B2B] hover:bg-[#144E39] text-white text-xs font-semibold rounded-lg transition-all cursor-pointer text-center truncate"
-                                    >
-                                        Demo: Farmer
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setBuyerTier('RETAIL');
-                                            loginAs('BUYER', {
-                                                name: 'Aakash Sharma (Household Consumer)',
-                                                location: 'Delhi NCR',
-                                                buyerTier: 'RETAIL'
-                                            });
-                                        }}
-                                        className="py-2.5 px-2.5 bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-semibold rounded-lg transition-all cursor-pointer text-center truncate border border-emerald-600"
-                                    >
-                                        Demo: Normal Buyer (2kg)
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setBuyerTier('WHOLESALE');
-                                            loginAs('BUYER', {
-                                                name: 'FreshBasket Supermarket',
-                                                location: 'Delhi NCR',
-                                                buyerTier: 'WHOLESALE',
-                                                gstin: '07AAAAF1234A1Z5',
-                                                businessLegalName: 'FreshBasket Retail Enterprises Pvt Ltd',
-                                                fssaiLicense: '10019011004123'
-                                            });
-                                        }}
-                                        className="py-2.5 px-2.5 bg-blue-800 hover:bg-blue-900 text-white text-xs font-semibold rounded-lg transition-all cursor-pointer text-center truncate border border-blue-600"
-                                    >
-                                        Demo: Wholesaler (Bulk)
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => loginAs('ADMIN')}
-                                        className="py-2.5 px-2.5 bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold rounded-lg transition-all cursor-pointer text-center truncate"
-                                    >
-                                        Demo: Admin Desk
-                                    </button>
+
+                                <button type="button" onClick={() => handleSelectRole('BUYER')} className="mt-6 inline-flex items-center gap-2 rounded-full bg-emerald-600 px-6 py-3 text-sm font-bold text-white transition hover:bg-emerald-500">
+                                    Start trading <ArrowRight className="h-4 w-4" />
+                                </button>
+
+                                <div className="mt-7 grid grid-cols-3 gap-2 border-t border-white/15 pt-5 sm:gap-5">
+                                    <div>
+                                        <ShieldCheck className="h-5 w-5 text-amber-300" />
+                                        <p className="mt-2 text-xs font-semibold text-white sm:text-sm">Verified growers</p>
+                                    </div>
+                                    <div>
+                                        <CheckCircle2 className="h-5 w-5 text-amber-300" />
+                                        <p className="mt-2 text-xs font-semibold text-white sm:text-sm">Fair pricing</p>
+                                    </div>
+                                    <div>
+                                        <ShoppingBag className="h-5 w-5 text-amber-300" />
+                                        <p className="mt-2 text-xs font-semibold text-white sm:text-sm">Direct trade</p>
+                                    </div>
                                 </div>
                             </div>
-                        </div>
+                            <div className="pointer-events-none absolute bottom-5 right-5 hidden h-24 w-24 items-center justify-center rounded-full bg-emerald-400/10 sm:flex">
+                                <Sprout className="h-12 w-12 text-emerald-200/50" />
+                            </div>
+                        </section>
+
+                        <section className="space-y-5 sm:space-y-6">
+                            <div>
+                                <p className="text-xs font-bold uppercase tracking-[0.16em] text-emerald-800">Get started</p>
+                                <h2 className="mt-2 font-serif text-2xl font-semibold tracking-tight text-stone-900 sm:text-3xl">How will you use FarmDirect?</h2>
+                                <p className="mt-2 text-sm leading-6 text-stone-500">Choose a profile to continue. We’ll guide you through the right setup.</p>
+                                <p className="mt-3 text-[11px] leading-5 text-stone-500">Demo access is available. Use a test phone number and do not enter real identity documents.</p>
+                            </div>
+
+                            <div className="grid gap-3">
+                                <button
+                                    type="button"
+                                    onClick={() => handleSelectRole('FARMER')}
+                                    className="group flex min-h-[112px] items-center gap-4 rounded-2xl border border-emerald-200 bg-emerald-50/80 p-4 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:border-emerald-500 hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-2"
+                                >
+                                    <span className="flex h-20 w-24 shrink-0 items-center justify-center rounded-xl bg-emerald-100 text-4xl">👨🏽‍🌾</span>
+                                    <span className="min-w-0 flex-1">
+                                        <span className="flex items-center justify-between gap-2">
+                                            <span className="font-bold text-stone-900">I’m a Farmer</span>
+                                            <ArrowRight className="h-5 w-5 shrink-0 text-emerald-700 transition-transform group-hover:translate-x-1" />
+                                        </span>
+                                        <span className="mt-1 block text-sm leading-5 text-stone-600">Sell your harvest directly with land verification.</span>
+                                    </span>
+                                </button>
+
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setBuyerTier('RETAIL');
+                                        handleSelectRole('BUYER');
+                                    }}
+                                    className="group flex min-h-[112px] items-center gap-4 rounded-2xl border border-amber-200 bg-amber-50/80 p-4 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:border-amber-400 hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 focus-visible:ring-offset-2"
+                                >
+                                    <span className="flex h-20 w-24 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-4xl">🧺</span>
+                                    <span className="min-w-0 flex-1">
+                                        <span className="flex items-center justify-between gap-2">
+                                            <span className="font-bold text-stone-900">Household Buyer</span>
+                                            <ArrowRight className="h-5 w-5 shrink-0 text-amber-700 transition-transform group-hover:translate-x-1" />
+                                        </span>
+                                        <span className="mt-1 block text-sm leading-5 text-stone-600">Shop fresh produce for your home.</span>
+                                    </span>
+                                </button>
+
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setBuyerTier('WHOLESALE');
+                                        handleSelectRole('BUYER');
+                                    }}
+                                    className="group flex min-h-[112px] items-center gap-4 rounded-2xl border border-blue-200 bg-blue-50/80 p-4 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:border-blue-400 hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
+                                >
+                                    <span className="flex h-20 w-24 shrink-0 items-center justify-center rounded-xl bg-blue-100 text-4xl">🏢</span>
+                                    <span className="min-w-0 flex-1">
+                                        <span className="flex items-center justify-between gap-2">
+                                            <span className="font-bold text-stone-900">Business Buyer</span>
+                                            <ArrowRight className="h-5 w-5 shrink-0 text-blue-700 transition-transform group-hover:translate-x-1" />
+                                        </span>
+                                        <span className="mt-1 block text-sm leading-5 text-stone-600">Source in bulk with GSTIN and cold-chain support.</span>
+                                    </span>
+                                </button>
+
+                            </div>
+
+                        </section>
                     </div>
                 )}
 
@@ -655,7 +736,9 @@ export const AuthFlow: React.FC = () => {
                                 Enter Mobile Number
                             </h1>
                             <p className="text-xs text-stone-500">
-                                We will verify your phone number via a secure 4-digit OTP.
+                                {isDemoOtpMode
+                                    ? 'Enter any demo mobile number. OTP 123456 will be filled automatically.'
+                                    : 'We will verify your phone number via a secure 6-digit OTP.'}
                             </p>
                         </div>
 
@@ -746,15 +829,10 @@ export const AuthFlow: React.FC = () => {
                     <span>Sending OTP...</span>
                   </>
                 ) : (
-                  <span>Send Verification OTP</span>
+                  <span>{isDemoOtpMode ? 'Continue with Demo OTP' : 'Send Verification OTP'}</span>
                 )}
               </button>
 
-              <div className="text-center">
-                <span className="text-[11px] text-stone-400">
-                  Demo static OTP: <strong className="text-stone-700">2026</strong>
-                </span>
-              </div>
             </form>
                     </div>
                 )}
@@ -773,7 +851,7 @@ export const AuthFlow: React.FC = () => {
                         <div className="space-y-1.5">
                             <span className="text-xs uppercase tracking-wider font-semibold text-emerald-800 flex items-center gap-1">
                                 <CheckCircle2 className="w-3.5 h-3.5" />
-                                <span>OTP Sent</span>
+                                <span>{isDemoOtpMode ? 'DEMO OTP — NOT SENT BY SMS' : 'OTP Sent'}</span>
                             </span>
                             <h1 className="text-2xl font-semibold text-stone-900 font-serif">
                                 Enter Verification Code
@@ -781,18 +859,23 @@ export const AuthFlow: React.FC = () => {
                             <p className="text-xs text-stone-500">
                                 {otpSentMessage || 'Sent to +91 ' + phone}
                             </p>
+                            {isDemoOtpMode && (
+                                <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3">
+                                    Demo mode: OTP 123456 is filled automatically and will sign you in as a demo user.
+                                </p>
+                            )}
                         </div>
 
                         <form onSubmit={handleVerifyOtp} className="space-y-4 pt-2">
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
                   <label className="block text-xs font-medium text-stone-700">
-                    4-Digit OTP Code
+                    6-Digit OTP Code
                   </label>
                   <span className={`text-[11px] font-mono font-medium ${
-                    otp.length === 4 ? 'text-emerald-600' : 'text-stone-400'
+                    otp.length === 6 ? 'text-emerald-600' : 'text-stone-400'
                   }`}>
-                    {otp.length}/4 digits
+                    {otp.length}/6 digits
                   </span>
                 </div>
                 <div className="relative">
@@ -800,15 +883,15 @@ export const AuthFlow: React.FC = () => {
                   <input
                     type="tel"
                     inputMode="numeric"
-                    maxLength={4}
+                    maxLength={6}
                     value={otp}
                     onChange={(e) => {
-                      setOtp(e.target.value.replace(/\D/g, '').slice(0, 4));
+                      setOtp(e.target.value.replace(/\D/g, '').slice(0, 6));
                       if (errorMessage) setErrorMessage('');
                     }}
                     required
                     autoFocus
-                    placeholder="2026"
+                    placeholder="Enter code"
                     className="w-full pl-10 pr-3.5 py-2.5 bg-white border border-stone-200 rounded-xl text-stone-900 text-lg font-mono tracking-[0.5em] text-center focus:outline-none focus:border-[#0E3B2B]"
                   />
                 </div>
@@ -823,7 +906,7 @@ export const AuthFlow: React.FC = () => {
 
               <button
                 type="submit"
-                disabled={loading || otp.length !== 4}
+                disabled={loading || otp.length !== 6}
                 className="w-full py-3 bg-[#0E3B2B] hover:bg-[#144E39] text-white font-medium text-sm rounded-xl transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 shadow-xs"
               >
                 {loading ? (
@@ -836,15 +919,6 @@ export const AuthFlow: React.FC = () => {
                 )}
               </button>
 
-              <div className="text-center">
-                <button
-                  type="button"
-                  onClick={() => setOtp('2026')}
-                  className="text-xs text-emerald-800 hover:underline font-medium cursor-pointer"
-                >
-                  Auto-fill Demo Code (2026)
-                </button>
-              </div>
             </form>
                     </div>
                 )}
@@ -1142,16 +1216,6 @@ export const AuthFlow: React.FC = () => {
                                 <ArrowRight className="w-4 h-4" />
                             </button>
 
-                            <div className="flex justify-between items-center text-[11px] text-stone-400 pt-1">
-                                <span>State Bhulekh & National Registry Integrated</span>
-                                <button
-                                    type="button"
-                                    onClick={() => loginAs('FARMER', { name: farmerName || 'Farmer', phone })}
-                                    className="text-stone-500 hover:text-stone-800 hover:underline cursor-pointer"
-                                >
-                                    Manage Land Records from Dashboard →
-                                </button>
-                            </div>
                         </form>
                     </div>
                 )}
@@ -1512,22 +1576,25 @@ export const AuthFlow: React.FC = () => {
                                 <ArrowRight className="w-4 h-4" />
                             </button>
 
-                            <div className="flex justify-between items-center text-[11px] text-stone-400 pt-1">
-                                <span>GST Portal API Validated</span>
-                                <button
-                                    type="button"
-                                    onClick={() => loginAs('BUYER', { name: buyerEntityName || 'Commercial Buyer', phone })}
-                                    className="text-stone-500 hover:text-stone-800 hover:underline cursor-pointer"
-                                >
-                                    Manage GST from Dashboard →
-                                </button>
-                            </div>
                         </form>
                     </div>
                 )}
+                    </>
+                )}
+                </div>
             </main>
 
-            <footer className="max-w-4xl mx-auto w-full pt-4 border-t border-stone-200/60 flex items-center justify-between text-xs text-stone-400">
+            <nav className="fixed bottom-0 left-0 right-0 z-50 border-t border-stone-200 bg-white/95 px-1 pb-[env(safe-area-inset-bottom)] shadow-lg backdrop-blur-lg lg:hidden">
+                <div className="flex items-center justify-between gap-1 overflow-x-auto py-1">
+                    {publicNavigation.map(({ id, label, icon: Icon }) => (
+                        <button key={id} type="button" onClick={() => handlePublicNavigation(id)} className={`flex min-w-[62px] flex-col items-center rounded-xl px-2 py-2 ${publicSection === id ? 'bg-emerald-50 font-semibold text-[#0E3B2B]' : 'text-stone-500'}`}>
+                            <Icon className="h-5 w-5" /><span className="mt-1 text-[10px]">{label}</span>
+                        </button>
+                    ))}
+                </div>
+            </nav>
+
+            <footer className="hidden w-full border-t border-stone-200/60 px-6 py-4 text-xs text-stone-400 lg:ml-40 lg:flex lg:w-[calc(100%-10rem)] lg:items-center lg:justify-between">
                 <span>FarmDirect Technologies</span>
                 <span>SIH 2026 · Kisan Trust & Fair Pricing Engine</span>
             </footer>
